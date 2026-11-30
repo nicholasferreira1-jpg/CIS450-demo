@@ -1,0 +1,76 @@
+{#
+  Cartoonizer web page
+  Shows the upload form with the three cartoon settings, any error message,
+  and the original and cartoon images side by side after the user clicks Run.
+  Styling is in static/style.css. Values in double curly braces come from app.py.
+#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cartoonizer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+  <!-- Header -->
+  <header>
+    <h1>Cartoonizer</h1>
+    <p class="subtitle">Turn any photo into a cartoon</p>
+    <p class="host">host={{ hostname }}</p>
+  </header>
+
+  <main>
+    <!-- Upload form and settings -->
+    <form class="card" method="POST" action="/" enctype="multipart/form-data">
+      <label class="upload">
+        <span>Choose an image</span>
+        <input type="file" name="image" accept="image/*">
+      </label>
+      <p class="hint">Leave empty to re-run the last image with new settings.</p>
+
+      <div class="settings">
+        <label>Outline thickness
+          <input type="number" name="line" value="{{ line }}">
+          <small>3–21, odd</small>
+        </label>
+        <label>Color smoothing
+          <input type="number" name="smooth" value="{{ smooth }}">
+          <small>1–5</small>
+        </label>
+        <label>Number of colors
+          <input type="number" name="colors" value="{{ colors }}">
+          <small>2–16</small>
+        </label>
+      </div>
+
+      <button type="submit">Run</button>
+    </form>
+
+    <!-- Error message (only shown when something went wrong) -->
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% endif %}
+
+    <!-- Results (only shown after an image has been processed) -->
+    {% if original and cartoon %}
+    <section class="card">
+      <h2>Result</h2>
+      <p class="settings-used">Outline: {{ line }} · Smoothing: {{ smooth }} · Colors: {{ colors }}</p>
+      <div class="images">
+        <figure>
+          <img src="data:image/png;base64,{{ original }}" alt="Original image">
+          <figcaption>Original</figcaption>
+        </figure>
+        <figure>
+          <img src="data:image/png;base64,{{ cartoon }}" alt="Cartoon image">
+          <figcaption>Cartoon</figcaption>
+        </figure>
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+</body>
+</html>
