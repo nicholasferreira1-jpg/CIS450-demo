@@ -1,3 +1,4 @@
+# =============================================================================
 # Final Project - Cartoonizer Web App
 #
 # What this file does:
@@ -7,7 +8,7 @@
 #
 # How the cartoon effect works:
 #   1. Outlines: grayscale + median blur + adaptive threshold -> black lines
-#   2. Colors:   k-means color reduction + bilateral filter -> flat colors
+#   2. Colors:   bilateral filter (remove texture) + k-means -> flat colors
 #   3. Combine:  bitwise AND puts the black lines on top of the colors
 #
 # Error handling:
@@ -19,11 +20,16 @@
 #
 # Based on the class edge-detection template.
 #
+# Files:
+#   app.py               - Flask routes and the OpenCV cartoon code (this file)
+#   templates/index.html - the web page (form and results)
+#   static/style.css     - the page styling
+#
 # to build:   docker build -t app .      
 # to run:     docker run -p 80:80 app
 # in browser: http://localhost
 
-from flask import Flask, request, send_file, render_template_string, send_from_directory
+from flask import Flask, request, render_template
 import base64
 import os
 import cv2
@@ -47,51 +53,8 @@ DEFAULT_LINE = 9      # outline thickness (adaptive threshold block size)
 DEFAULT_SMOOTH = 2    # how many times to run the bilateral filter
 DEFAULT_COLORS = 8    # number of colors in the final cartoon
 
-PAGE = """
-<h2>Cartoonizer</h2>
-<p><i>host={{ hostname }}</i></p>
-
-<form method="POST" action="/" enctype="multipart/form-data">
-    <label>Image:</label>
-    <input type="file" name="image">
-
-    <label>Outline Thickness:</label> 
-    <input type="number" name="line" value="{{ line }}">
-
-    <label>Color Smoothing:</label> 
-    <input type="number" name="smooth" value="{{ smooth }}">        
-
-    <label>Number of colors:</label>
-    <input type="number" name="colors" value="{{ colors }}">
-
-    <input type="submit" value="Run">
-</form>
-
-<hr>
-
-{% if error %}<p>{{ error }}</p>{% endif %}
-
-
-{% if original and cartoon %}
-
-<h3>Result (Outline: {{ line }}, Smoothing: {{ smooth }}, Colors: {{ colors }})</h3>
-
-<div style="display:flex; gap:20px; align-items:flex-start;">
-
-    <div>
-        <p><b>Original</b></p>
-        <img src="data:image/png;base64,{{ original }}" style="max-width:350px;">
-    </div>
-
-    <div>
-        <p><b>Cartoon</b></p>
-        <img src="data:image/png;base64,{{ cartoon }}" style="max-width:350px;">
-    </div>
-
-</div>
-
-{% endif %}
-"""
+# The web page is in templates/index.html and the styling is in static/style.css.
+# Flask finds both folders automatically.
 def resize_if_large(img):
     """Shrink the image so its longest side is at most MAX_SIDE pixels.
 
@@ -121,7 +84,7 @@ def make_outlines(img, line_size):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
     # Median blur removes small noise/texture so we don't get tiny speckled lines
-    gray = cv2.medianBlur(gray, 7)
+    gray = cv2.medianBlur(gray, 5)
 
     # Adaptive threshold compares each pixel with its neighborhood
     # (line_size x line_size). Pixels darker than their surroundings become
@@ -131,7 +94,7 @@ def make_outlines(img, line_size):
         cv2.ADAPTIVE_THRESH_MEAN_C,
         cv2.THRESH_BINARY,
         line_size,  # neighborhood size (must be odd)
-        7,          # constant subtracted from the mean - higher = fewer lines
+        9,          # constant subtracted from the mean - higher = fewer lines
     )
     return edges
 
@@ -159,15 +122,23 @@ def reduce_colors(img, num_colors):
     return result.reshape(img.shape)
 
 def smooth_colors(img, smooth_passes, num_colors):
-    """Step 2: make the colors flat and smooth like a cartoon."""
-    # Reduce colors first so the bilateral filter has flat areas to smooth
-    color = reduce_colors(img, num_colors)
+    """Step 2: make the colors flat and smooth like a cartoon.
 
-    # Bilateral filter blurs similar colors together but keeps edges sharp.
-    # Running it several times makes the effect stronger.
+    The bilateral filter runs FIRST to remove small texture (skin, fabric)
+    while keeping edges sharp. k-means runs LAST so the boundaries between
+    colors stay crisp. (Running the bilateral filter after k-means made the
+    result look blurry.)
+    """
+    color = img
+
+    # Bilateral filter: blurs similar colors together but keeps edges sharp.
+    # d=7 is the neighborhood size; 50/50 keeps the smoothing gentle so the
+    # picture does not get blurry. More passes = smoother skin and fabric.
     for _ in range(smooth_passes):
-        color = cv2.bilateralFilter(color, d=9, sigmaColor=200, sigmaSpace=200)
-    return color
+        color = cv2.bilateralFilter(color, d=7, sigmaColor=50, sigmaSpace=50)
+
+    # k-means: reduce to a few flat colors with sharp boundaries
+    return reduce_colors(color, num_colors)
 
 
 def cartoonize(img, line_size=DEFAULT_LINE, smooth_passes=DEFAULT_SMOOTH,
@@ -216,7 +187,7 @@ def index():
 
     # --- First visit: just show the empty form ---
     if request.method == "GET":
-        return render_template_string(PAGE, hostname=hostname, **settings)
+        return render_template("index.html", hostname=hostname, **settings)
 
     file = request.files.get("image")
 
@@ -227,8 +198,8 @@ def index():
 
         # Error handling: imdecode returns None if the file is not an image
         if img is None:
-            return render_template_string(
-                PAGE, hostname=hostname,
+            return render_template(
+                "index.html", hostname=hostname,
                 error="That file is not an image. Please upload a JPG or PNG.",
                 **settings)
 
@@ -240,12 +211,12 @@ def index():
         img = cv2.imread(ORIGINAL_PATH)
     else:
         # --- Nothing uploaded yet ---
-        return render_template_string(PAGE, hostname=hostname, error="Please choose an image.", **settings)
+        return render_template("index.html", hostname=hostname, error="Please choose an image.", **settings)
 
     # --- Make the cartoon and send both images back to the page ---
     original, cartoon = cartoonize(img, line, smooth, colors)
-    return render_template_string(
-        PAGE, hostname=hostname,
+    return render_template(
+        "index.html", hostname=hostname,
         original=to_base64_png(original),
         cartoon=to_base64_png(cartoon),
         **settings,
@@ -255,8 +226,8 @@ def index():
 @app.errorhandler(413)
 def too_large(_error):
     """Error handling: shown when the upload is bigger than MAX_CONTENT_LENGTH."""
-    return render_template_string(
-        PAGE, hostname=hostname,
+    return render_template(
+        "index.html", hostname=hostname,
         error="That file is too large (max 10 MB). Please upload a smaller image.",
         line=DEFAULT_LINE, smooth=DEFAULT_SMOOTH, colors=DEFAULT_COLORS), 413
 
